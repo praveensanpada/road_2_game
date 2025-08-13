@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Socket.IO Client – InOut Games (lineNumber)</title>
+  <style>
+    body { font-family: system-ui, Segoe UI, Roboto, Ubuntu; background:#0b1020; color:#e8ecf7; margin:0; padding:20px; }
+    .card { background:#121935; padding:16px; border-radius:10px; margin-bottom:14px; }
+    label { font-size:12px; color:#9aa3b2; display:block; margin-bottom:6px; }
+    input, textarea { width:100%; background:#0f1530; color:#e8ecf7; border:1px solid rgba(255,255,255,.15); border-radius:8px; padding:10px; }
+    textarea { min-height:110px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12px; }
+    button { cursor:pointer; background:#7aa2ff; color:#0b1020; border:none; border-radius:8px; padding:10px 14px; font-weight:600; margin-right:8px; }
+    button.secondary { background:#192044; color:#e8ecf7; }
+    .log { background:#0a0f22; border:1px solid rgba(255,255,255,.12); border-radius:8px; padding:10px; height:300px; overflow:auto; font-family: ui-monospace, monospace; font-size:12px; white-space:pre-wrap; }
+    .row { display:grid; grid-template-columns:1fr; gap:10px; }
+    @media(min-width:900px){ .row.two { grid-template-columns:2fr 1fr; } .row.tri { grid-template-columns: 2fr 1fr 1fr; } }
+    .inline { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  </style>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js" crossorigin="anonymous"></script>
+</head>
+<body>
+  <h2>InOut Games – Socket.IO Client (send lineNumber directly)</h2>
+
+  <div class="card">
+    <div class="row two">
+      <div>
+        <label>Server (host only)</label>
+        <input id="host" type="text" value="https://api.inout.games" />
+      </div>
+      <div>
+        <label>Path</label>
+        <input id="path" type="text" value="/io/" />
+      </div>
+    </div>
+
+    <label>Query string</label>
+    <input id="qs" type="text" value="gameMode=chicken-road-two&operatorId=63565b4f-abbe-4850-9dac-9d50e5dc4283&Authorization=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiJhZmQ1NDEzODM4MWI0YmNjOTE5MTZiNDZkMTk4MDUzOSIsIm5pY2tuYW1lIjoiTVZJUDM3MTY2Njg5NTQiLCJiYWxhbmNlIjoiMzQuNjYzIiwiY3VycmVuY3kiOiJJTlIiLCJvcGVyYXRvciI6IjYzNTY1YjRmLWFiYmUtNDg1MC05ZGFjLTlkNTBlNWRjNDI4MyIsIm9wZXJhdG9ySWQiOiI2MzU2NWI0Zi1hYmJlLTQ4NTAtOWRhYy05ZDUwZTVkYzQyODMiLCJtZXRhIjpudWxsLCJnYW1lQXZhdGFyIjpudWxsLCJzZXNzaW9uVG9rZW4iOiJhZmQ1NDEzODM4MWI0YmNjOTE5MTZiNDZkMTk4MDUzOV9pbm91dCIsImlhdCI6MTc1NTA3MTUwNCwiZXhwIjoxNzU1MTU3OTA0fQ.O93_o6rt-qS4TIEw_IKTBzyX8KTTMrxf3oWdZKTdh-s&EIO=4&transport=websocket" />
+
+    <div class="inline" style="margin-top:8px;">
+      <button id="connect">Connect</button>
+      <button id="disconnect" class="secondary" disabled>Disconnect</button>
+      <label style="margin-left:16px;">Auto‑send on connect</label>
+      <input id="autosend" type="checkbox" />
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row tri">
+      <div>
+        <label>Event name</label>
+        <input id="eventName" type="text" value="gameService" />
+      </div>
+      <div>
+        <label>lineNumber</label>
+        <input id="lineNumber" type="number" min="0" step="1" value="0" />
+      </div>
+      <div style="display:flex;align-items:flex-end;">
+        <button id="send">Send</button>
+      </div>
+    </div>
+
+    <label>Preview (payload sent)</label>
+    <textarea id="preview" readonly>{"action":"step","payload":{"lineNumber":0}}</textarea>
+  </div>
+
+  <div class="card">
+    <label>Log</label>
+    <div id="log" class="log"></div>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const hostEl = $("host");
+    const pathEl = $("path");
+    const qsEl = $("qs");
+    const eventNameEl = $("eventName");
+    const lineEl = $("lineNumber");
+    const previewEl = $("preview");
+    const logEl = $("log");
+    const btnConnect = $("connect");
+    const btnDisconnect = $("disconnect");
+    const btnSend = $("send");
+    const autosendEl = $("autosend");
+
+    let socket = null;
+
+    function log(kind, msg, extra) {
+      const t = new Date().toLocaleTimeString();
+      logEl.textContent += `[${t}] ${kind} ${msg}${extra ? " " + extra : ""}\n`;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function buildUrlAndOpts() {
+      const host = hostEl.value.trim().replace(/\/$/, "");
+      const path = pathEl.value.trim() || "/io/";
+      const query = Object.fromEntries(new URLSearchParams(qsEl.value.trim()));
+      // Socket.IO prefers http(s) base URL
+      const base = host.replace(/^wss:/i, "https:").replace(/^ws:/i, "http:");
+      return { url: base, opts: { path, transports:["websocket"], forceNew:true, withCredentials:true, query } };
+    }
+
+    function updatePreview(){
+      const n = Number(lineEl.value || 0);
+      const obj = { action: "step", payload: { lineNumber: n } };
+      previewEl.value = JSON.stringify(obj);
+    }
+
+    lineEl.addEventListener('input', updatePreview);
+    updatePreview();
+
+    function connect(){
+      if (socket) { try { socket.disconnect(); } catch{} }
+      const { url, opts } = buildUrlAndOpts();
+      log('→', `Connecting to ${url} (path=${opts.path})`);
+      socket = io(url, opts);
+
+      socket.on('connect', () => {
+        log('✔', `connected (id=${socket.id})`);
+        btnConnect.disabled = true; btnDisconnect.disabled = false;
+        if (autosendEl.checked) send();
+      });
+      socket.on('connect_error', (e)=> log('ERR','connect_error', e?.message||''));
+      socket.on('error', (e)=> log('ERR','error', e?.message||''));
+      socket.on('disconnect', (reason)=>{ log('×', `disconnected (${reason})`); btnConnect.disabled=false; btnDisconnect.disabled=true; });
+
+      // Log all incoming events generically
+      socket.onAny((event, ...args)=>{ log('⇐', `event '${event}'`, JSON.stringify(args)); });
+    }
+
+    function send(){
+      if (!socket || !socket.connected) return log('WARN','socket not connected');
+      const ev = (eventNameEl.value || 'gameService').trim();
+      const data = { action: 'step', payload: { lineNumber: Number(lineEl.value||0) } };
+      socket.emit(ev, data);
+      log('→', `emit '${ev}'`, JSON.stringify(data));
+    }
+
+    btnConnect.addEventListener('click', connect);
+    btnDisconnect.addEventListener('click', ()=>{ try{ socket?.disconnect(); }catch{} });
+    btnSend.addEventListener('click', send);
+    lineEl.addEventListener('keydown', (e)=>{ if (e.key === 'Enter') { e.preventDefault(); send(); } });
+  </script>
+</body>
+</html>
